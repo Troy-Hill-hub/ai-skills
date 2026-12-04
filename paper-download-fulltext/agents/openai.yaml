@@ -1,0 +1,4 @@
+interface:
+  display_name: "期刊全文批量下载"
+  short_description: "按 DOI/Excel 清单批量下载期刊全文 PDF，原生浏览器绕过反爬，校验完整性后分类归档"
+  default_prompt: "请使用 $paper-download-fulltext 按我给的 DOI 清单批量下载期刊全文 PDF，先自检环境，下完校验每份 PDF 完整并归档。"

@@ -1,4 +1,4 @@
 interface:
-  display_name: "文献 SI 下载与核验"
-  short_description: "批量下载文献补充信息，复用浏览器访问权限，核验并按原论文名归档"
-  default_prompt: "请使用 $download-literature-si 为指定文献文件夹下载 SI，核验对应关系并按 SI-原始论文名保存。"
+  display_name: "文献 SI 下载、PDF 转换与核验"
+  short_description: "批量下载文献补充信息，核验对应关系，将 Word SI 转为 PDF 供 Zotero 使用"
+  default_prompt: "请使用 $download-literature-si 为指定文献文件夹下载 SI，核验对应关系并按 SI-原始论文名保存；Word SI 转为本机生成且已核验的 PDF 后，删除论文目录中的 Word 交付件。"

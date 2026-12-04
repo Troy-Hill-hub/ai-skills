@@ -10,6 +10,7 @@ param(
     [switch]$DryRun
 )
 $ErrorActionPreference='Stop'
+$Ids=@($Ids | ForEach-Object {$_ -split ','} | ForEach-Object {$_.Trim()} | Where-Object {$_})
 $ledgerFile=Get-Item -LiteralPath $Ledger
 $data=Get-Content -LiteralPath $ledgerFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
 if($data.version -ne 1){throw 'Unsupported ledger version'}

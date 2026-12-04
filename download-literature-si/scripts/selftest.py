@@ -53,6 +53,9 @@ def main():
     records=root/'confirmed.json'; records.write_text(json.dumps([{'id':f'{i:04d}','doi':DOI,'title':TITLE} for i in range(1,4)]),encoding='utf-8')
     run('set-paper','--records',str(records)); add('0001','main.docx')
     good=docx('Supporting Information '+TITLE+' DOI: '+DOI)
+    support_only=docx('Support Information for '+TITLE)
+    detail=si.validate(support_only,project()['papers'][0],project()['jobs'][0],project())
+    check('accepts Support Information spelling with exact title',detail['si_heading'] and detail['title_match'])
     (downloads/'MAIN (1).DOCX').write_bytes(good); (downloads/'main.docx').write_bytes(good[:35]); ingest()
     check('finds valid numbered uppercase duplicate despite corrupt canonical file',project()['jobs'][0]['status']=='verified')
     add('0002','main.docx'); p=project()
@@ -88,7 +91,25 @@ def main():
     j=project()['jobs'][3]
     check('403 is unverified access, not absence, with no automatic retry',j['status']=='access_unverified' and len(j['attempts'])==1)
     run('mark','--jobs','J0004','--status','skipped_user_request','--note','Intentional failing network fixture.')
-    run('export'); run('status'); run('audit','--render')
+    add('0003','reviewed.docx')
+    raw=state/'raw'/'J0005-reviewed.docx'; raw.parent.mkdir(exist_ok=True)
+    raw.write_bytes(docx('Experimental methods with PFPN/EC/DEC and the synthetic electrode protocol.'))
+    p=project(); p['jobs'][4].update(status='review',review_file=str(raw)); si.save(state,p)
+    run('review','--job','J0005','--file',str(raw),'--note','Official fixture attachment; the PFPN/EC/DEC protocol and electrode preparation match the synthetic original paper.')
+    ingest()
+    check('ingest directly accepts the source-bound reviewed raw file',(papers/'SI-c-02.docx').exists())
+    converted=papers/'SI-c-02.pdf'; converted.write_bytes(pdf('Supporting Information '+TITLE+' DOI: '+DOI))
+    p=project(); output=p['jobs'][4]['outputs'][0]; source=Path(output['path'])
+    output['delivery']={'path':str(converted),'format':'pdf','pages':1,'sha256':si.file_hash(converted),
+        'bytes':converted.stat().st_size,'converter':'Synthetic conversion fixture','converted_at':0,
+        'source_sha256':output['validation']['sha256'],'source_bytes':output['validation']['bytes'],
+        'word_pages':1,'source_deleted':True}
+    si.save(state,p); source.unlink()
+    run('export'); run('status')
+    delivered=json.loads((state/'SI下载记录.json').read_text(encoding='utf-8'))
+    check('validated PDF delivery replaces a deleted Word source in status and audit',
+        str(converted) in next(x for x in delivered['papers'] if x['id']=='0003')['outputs'])
+    run('audit','--render')
     report=json.loads((state/'audit.json').read_text(encoding='utf-8'))
     check('hash audit and PDF rendering pass',not report['failures'] and not report['originals_changed_or_missing'] and bool(report['contact_sheets']))
     (papers/'a.pdf').write_bytes(original+b'changed')

@@ -1,6 +1,8 @@
-# 2026-10-30 实测依据与边界
+# 实测依据与边界
 
 这是形成技能的真实案例记录，用于判断经验的适用范围。不是下一批任务的固定参数。
+
+## 2026-10-30：130 篇任务
 
 ## 最终结果
 
@@ -44,3 +46,28 @@
 - `adfm202423841...docx`：Table of Contents 和实验方法开始；FEC/FDMA、PTFB、FF/FFP 标记及 NVPF 测试对应。
 
 这些是特定文件的核对依据，不是可自动接受其他相似文献的“白名单”。技能包没有携带本批审核哈希或用户项目数据；下一次必须对实际文件重做审核。
+
+## 2026-12-04：19 篇任务
+
+19 个原始 PDF、19 个确认 DOI，最终 19 篇均配齐主 SI，共 19 个文档（9 PDF、10 DOCX）：ACS 5、Wiley 10、RSC 2、Elsevier 2。原文哈希未变，自动审计无失败，PDF 首末页联系表由 agent 实际查看。一个 Wiley DOI 另有两段 MP4，按“仅文档”范围未纳入。
+
+| 新现象/问题 | 已验证的改进 |
+| --- | --- |
+| ACS 原 PDF 旧 `/doi/suppl/` 链接全部返回 HTML | 从当前 ACS 官方文章页读取实际 `article-supplement` 地址；其中一份主 SI 是 DOCX |
+| Wiley 文件名编号与 DOI 不一致，DOCX 导航报 `ERR_FAILED (-2)` | 使用官网 `downloadSupplement` 的真实文件名；先检查下载目录，错误可能已伴随下载 |
+| RSC 附件跳转到未登记 SSO 主机 | 不盲目扩大白名单，从已打开的 RSC 官方文章页会话取得附件并核验 |
+| ScienceDirect 页面只有摘要，正文区未渲染 | 页面显示 IP 授权且同源 `/sdfe/arp/pii/<PII>/body` 返回 200；从 `attachments` 读取实际 EID，两个附件均为 DOCX |
+| `Support Information for` 被自动核验拒绝 | 将 `supportinformation` 加入与 `supportinginformation` 并列的标题特征；仍要求完整标题或 DOI |
+| fetch 的 `raw/Jxxxx-...` 审核后 ingest 找不到 | review 记录确切文件路径，ingest 优先读取该文件并用 job+URL+证据页+SHA-256 绑定复核，不再要求复制改名 |
+| PowerShell `-File ... -Ids J0008,J0009` 未选中任务 | 启动器拆分逗号分隔 ID；DryRun 验证只选择指定两个任务 |
+| 浏览器预览 PDF 但不落盘 | 在同源官方文章页用现有授权会话请求已确认附件，检查 `%PDF-` 后由宿主保存，无需改全局 PDF 偏好 |
+
+本批四份附件保留了来源绑定人工审核记录，包括无标题页 DOCX 和自动标题识别失败的 PDF。标题特征修复只减少保守误报，不取消具体内容归属核对。
+
+## 2026-12-05：续跑对账与 Word 转 PDF
+
+对账后为 37 个原始 PDF、32 个 DOI；21 份新增原文中 15 篇下载新 DOI 的 SI，5 篇复用同 DOI 附件，1 篇由原文及官方页面确认无 SI。用户删除的 3 篇旧记录从项目中清除，不重复删除文件。
+
+随后按用户 Zotero 交付要求，用本机 Microsoft Word 16.0 将 22 份 DOCX 和 1 份 DOC 全部转为同名 PDF。23 份共 587 页，Word/PDF 页数逐一相同，来源开头文本 token 覆盖率最低 98.23%；36 份最终 PDF 的首末页分成 5 张联系表并由 agent 实际查看。检查通过后才删除论文目录中的 23 份交付 Word，删除后的最终审计仍为 36 份 PDF、0 失败、原文未改变。
+
+原 output 保留官方 Word 的 URL、来源哈希与人工审核；新增 `delivery` 记录 PDF 哈希、页数、转换器和来源绑定。`status`/`audit` 跟随 `delivery.path`，因此不能通过改扩展名或直接覆盖 validation 来表示转换。

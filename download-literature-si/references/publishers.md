@@ -1,6 +1,6 @@
 # 官方附件发现路线
 
-下面是路线和 2026-10-30 的实测示例，**不是可按编号批量猜测的 URL 生成器**。每篇都应核对当前官网真实 href。元数据 API 可帮助找 DOI、PII 或 PMCID，但不能替代 SI 内容核验。主机和 API 可能变化；失效时查官方页面，不循环尝试成百上千个候选。
+下面是路线和 2026-10-30、2026-12-04 的实测示例，**不是可按编号批量猜测的 URL 生成器**。每篇都应核对当前官网真实 href、附件 EID 或文件记录。元数据 API 可帮助找 DOI、PII 或 PMCID，但不能替代 SI 内容核验。主机和 API 可能变化；失效时查官方页面，不循环尝试成百上千个候选。
 
 ## Wiley：重点路线
 
@@ -19,6 +19,7 @@
 | 10.1002/anie.202503864 | anie202503864-supp-0001-SuppMat.docx；另有 -supp-0002-SuppMat.pdf | 第二份是电池数据核对表，不能当作主 SI |
 | 10.1002/anie.2602693 | anie73976-sup-0001-SuppMat.docx | 官网标注约 58.9 MB，完成要等实际传输 |
 | 10.1002/adfm.77962 | adfm77962-sup-0001-SuppMat.docx | 官网标注约 121.1 MB，不能用固定短超时推断文件不存在 |
+| 10.1002/smll.202514885 | smll72393-sup-0001-SuppMat.docx | 2026-12-04 实测文件编号与 DOI 不同，必须以官网记录为准 |
 
 示例已公开的 Chen 附件地址：
 
@@ -30,21 +31,46 @@
 
 官网论文的 Supporting Information 区、PDF 嵌入链接及 ACS 官方 Figshare 是优先入口。传统形式如 `https://pubs.acs.org/doi/suppl/<DOI>/suppl_file/<准确文件名>_si_001.pdf` 只在官方实际给出时使用。期刊前缀与论文编码的映射并不通用；只凭 DOI 拼出 `_si_001.pdf` 是未核实候选。
 
-若官网转到 `acs.figshare.com`，从其页面/API 返回的文件记录读取下载链接；不能使用其他论文的 SI。跳转到新 CDN 时先确认官方关联并登记新主机。ACS/Figshare 403 仍是访问未核实，不能写“无权限”或“无 SI”。本次已有 32 个原文对应的 ACS SI 核验成功，不代表今后每条直链都能访问。
+2026-12-04 实测多份原 PDF 的旧 `/doi/suppl/` 嵌入链接已返回 HTML，而当前官网文章页仍给出可用的 `/<journal>/article-supplement/<记录ID>/<pdf或docx>/<附件名>/` 地址。遇到这种变化，应读取当前文章页的实际链接并更新 job，不重复请求旧地址。新地址可能是 DOCX，不能因旧习惯默认 PDF。
+
+若官网转到 `acs.figshare.com`，从其页面/API 返回的文件记录读取下载链接；不能使用其他论文的 SI。跳转到新 CDN 时先确认官方关联并登记新主机。ACS/Figshare 403 仍是访问未核实，不能写“无权限”或“无 SI”。Figshare 受限不代表当前 ACS `article-supplement` 也不可用，应核对官方文章页；已有成功记录同样不保证今后每条直链都能访问。
 
 ## Elsevier / ScienceDirect
 
-从官网 DOI/PII 对应页面的 `Appendix A. Supplementary data`、`Supplementary material` 或附件区取链接；Crossref `link[]` / resource 可辅助确认 PII。已在官网观察到的附件常形如：
+从官网 DOI/PII 对应页面的 `Appendix A. Supplementary data`、`Supplementary material` 或附件区取链接；Crossref `link[]` / resource 可辅助确认 PII。编号、扩展名和附件数量以官网为准，不能默认都是 mmc1.pdf。多个 404 不证明没有 SI。综述也可能有 SI，研究论文也可能没有独立文档。
 
-`https://ars.els-cdn.com/content/image/1-s2.0-<PII>-mmc1.pdf`
+**页面只显示摘要不等于校园网未生效、没有全文权限或没有 SI。** 2026-12-04 实测页面正文区未渲染，但官方页面状态显示 IP 订阅授权，正文接口返回完整附件记录。可在当前官方文章页的受支持脚本/开发者接口中检查 `window.__PRELOADED_STATE__.article` 的 `pii`、`hasBody` 和 `articleEntitlement`，再调用页面自身使用的同源接口：
 
-编号、扩展名和附件数量以官网为准，不能默认都是 mmc1.pdf。多个 404 不证明没有 SI。综述也可能有 SI，研究论文也可能没有独立文档。
+```js
+const a = window.__PRELOADED_STATE__?.article;
+if (a?.hasBody && a?.articleEntitlement?.entitled) {
+  const url = `/sdfe/arp/pii/${a.pii}/body?entitledToken=${encodeURIComponent(a.entitledToken || '')}`;
+  const response = await fetch(url, { credentials: 'include' });
+  if (response.ok) {
+    const body = await response.json();
+    console.log(body.attachments || []);
+  }
+}
+```
 
-本次 DOI `10.1016/j.ensm.2024.103753` 的 26 页原文未发现 SI 提示/附件链接，官方检索内容未见独立 SI 入口，但完整官网访问受限、官方 API 返回 429；最终保留“未找到，是否提供尚未确认”，没有伪造一个 SI 文件。
+只在当前官网页面内使用该令牌，不打印、保存或导出令牌、Cookie。接口返回 401/403/429、验证页或 CAPTCHA 时停止自动重试，转用户正常浏览器/人工接管，不绕过安全验证。
+
+从正文 JSON 的 `attachments` 读取真实 `attachment-eid`、`filename`、`extension`、`filesize` 和 `ucs-locator`。官网附件记录可对应 `https://ars.els-cdn.com/content/image/<attachment-eid>`；只有记录实际存在时才可登记，并仍需下载后核对文件签名、声明大小和内容。不得仅凭 PII 推定 `mmc1` 或扩展名。
+
+2026-12-04 的两个实测记录均为 DOCX 而非 PDF：
+
+| DOI | 官方 attachment-eid | 说明 |
+| --- | --- | --- |
+| 10.1016/j.jcis.2026.141813 | 1-s2.0-S0021979726019909-mmc1.docx | 页面只显示摘要，正文接口 200，附件含完整标题和补充图表 |
+| 10.1016/j.nanoen.2025.110913 | 1-s2.0-S2211285525002721-mmc1.docx | 同样从正文 attachments 取得，直接 CDN 下载后自动核验通过 |
+
+早期 DOI `10.1016/j.ensm.2024.103753` 的 26 页原文未发现 SI 提示/附件链接，官方检索内容未见独立 SI 入口，但完整官网访问受限、官方 API 返回 429；最终保留“未找到，是否提供尚未确认”，没有伪造一个 SI 文件。
 
 ## RSC
 
-在官网文章 landing page 查 Supplementary information / Electronic supplementary information，或使用原 PDF 中的链接。真实 href 可能位于 `pubs.rsc.org/.../suppdata/...`。不要按大小写、年份和文章代码猜测完整路径。逐个保存文档；其他数据/视频按用户范围。
+在官网文章 landing page 查 Supplementary information / Electronic supplementary information，或使用原 PDF 中的链接。真实 href 可能位于 `pubs.rsc.org/.../suppdata/...` 或当前官网给出的 `.../article-supplement/<记录ID>/pdf/<附件名>/`。不要按大小写、年份和文章代码猜测完整路径。逐个保存文档；其他数据/视频按用户范围。
+
+2026-12-04 实测直接附件请求曾跳转到未登记的 RSC SSO 主机。不要为继续下载而盲目加入认证主机；可回到已打开的 RSC 官方文章页，在当前合法会话中取得官网附件，再核验 `%PDF-`、页结构和内容。
 
 ## Nature / Springer Nature
 

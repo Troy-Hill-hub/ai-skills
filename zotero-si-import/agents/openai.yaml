@@ -1,0 +1,4 @@
+interface:
+  display_name: "Zotero 文献与 SI 导入"
+  short_description: "把本地正文和已核验 SI 导入 Zotero 同一条目，复用已有条目，重复项只报告不代删"
+  default_prompt: "请使用 $zotero-si-import 把指定文件夹中的正文 PDF 与已核验 SI PDF 导入当前选中的 Zotero 集合；正文和 SI 放在同一条目下，已有条目只补 SI，重复条目报告后等我处理。"

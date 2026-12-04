@@ -28,6 +28,8 @@
 
 批量可写 UTF-8 JSON，然后执行 `add-job --state <状态目录> --records <JSON文件>`。JSON 是记录列表，键为 `ids`（逗号分隔字符串或 ID 字符串列表）、`url`、`filename`、`evidence_url`，可选 `role`、`label`、`optional`。只写已核实的实际附件，不将搜索猜测批量导入。单批登记发生验证错误时不会保存部分改动。
 
+若用户明确要求同 DOI 只保留一份 SI，先验证保留件与冗余件的正文内容相同，再删除冗余文件。其他 output 用 `shared_path`、`shared_sha256`、`shared_bytes` 和 `shared_from_paper_id` 指向同一 job 中保留的 output；`status`/`audit` 跟随共享路径。不要只删文件而留下失效路径，也不要擅自删除同 DOI 的原始论文。
+
 新官方仓储/CDN 不在白名单时，用已经认可的官方页证明来源，再登记主机：
 
 ```powershell
@@ -49,7 +51,7 @@
 & $py "$skillDir/scripts/si.py" ingest --state $stateDir --downloads $downloadDir
 ```
 
-`ingest` 可传多个目录，识别大小写差异及 Chrome 的 `name (1).pdf` / `name (2).docx`；依次核验候选，不因一个坏副本而忽略另一个好副本。不会接受临时扩展名。已完成任务幂等跳过；同 DOI 新增原文别名时，会为新原文补副本。不要并发运行同一 state 的 writer；`.writer.lock` 记录 PID，异常遗留时先确认进程已结束，再删除这个**明确的锁文件**，不删除整个目录。
+`ingest` 可传多个目录，识别大小写差异及 Chrome 的 `name (1).pdf` / `name (2).docx`；依次核验候选，不因一个坏副本而忽略另一个好副本。不会接受临时扩展名。`fetch` 留下的 `raw/Jxxxx-官方文件名` 在记录来源绑定审核后会被直接纳入下一次 ingest，不必复制到 Downloads 或改成无前缀文件名。已完成任务幂等跳过；同 DOI 新增原文别名时，会为新原文补副本。不要并发运行同一 state 的 writer；`.writer.lock` 记录 PID，异常遗留时先确认进程已结束，再删除这个**明确的锁文件**，不删除整个目录。
 
 需要等待时由 agent 小间隔检查，不默认创建无人管理的后台下载监视。可每 20–30 秒重新 ingest，关注输入消息和实际增长，按宿主要求汇报进度。启动器记录 `browser-launch-events.jsonl`，重复运行默认不会重发同一链接。仅经判断确需重试后，指定 `-Ids J0001 -Retry`；文件已落盘但被判错时先检查，确需重新请求可另加 `-Force`。`-Force` 不改变浏览器任何安全保护。
 
@@ -62,11 +64,43 @@
 & $py "$skillDir/scripts/si.py" ingest --state $stateDir --downloads $downloadDir
 ```
 
-审核记录绑定当前 URL、官方证据页和完整文件 SHA-256；更换文件、URL 或证据页后不会自动沿用。`review` 自身不复制文件。它不绕过 PDF/DOCX 结构校验。Checklist 必须人工确认其官方归属和内容后才接收，且始终不能独自使原文 complete。
+审核记录绑定当前 URL、官方证据页和完整文件 SHA-256；更换文件、URL 或证据页后不会自动沿用。`review` 自身不复制文件，但会记录审核文件路径，下一次 `ingest` 会优先核验该确切文件；仍须传 `--downloads` 作为其他浏览器候选的搜索目录。审核不绕过 PDF/DOCX 结构校验。Checklist 必须人工确认其官方归属和内容后才接收，且始终不能独自使原文 complete。
 
-自动身份核对要求 SI 特征，加**完整标题规范化后匹配**或精确 DOI；相似关键词只能帮助人工检查，不自动放行。原文标题不完整、OCR 缺字或无 SI 标题时，可能产生保守的 review，这是有意保留的核验界限。
+自动身份核对要求 SI 特征，加**完整标题规范化后匹配**或精确 DOI；`Supporting Information` 和 `Support Information` 均可作为 SI 标题特征。相似关键词只能帮助人工检查，不自动放行。原文标题不完整、OCR 缺字或无 SI 标题时，可能产生保守的 review，这是有意保留的核验界限。
 
-## 4. 状态、停止和交付
+## 4. Word SI 转 PDF 和删除交付 Word
+
+Word 官方附件先完成来源绑定核验，再转换；不能只改扩展名，也不能先删除来源再检查 PDF。Windows 使用：
+
+```powershell
+& "$skillDir/scripts/word-to-pdf.ps1" -Path $paperDir -Manifest "$stateDir/word-conversion-manifest.json"
+```
+
+脚本调用本机 Microsoft Word 的只读打开和 `ExportAsFixedFormat`，禁用宏，拒绝覆盖已有 PDF，并记录来源 SHA-256、Word 页数和转换器。`-Path` 传文件夹时会处理其中全部 DOC/DOCX，因此必须先核对范围；脚本本身不删除 Word。其他平台可用本机 Word/LibreOffice，记录实际工具版本，不使用在线转换服务。
+
+逐份检查 PDF 结构、非空文本和页数，PDF 页数必须与 manifest 的 Word 页数一致。通过后在对应 output 添加：
+
+```json
+{
+  "delivery": {
+    "path": "SI-原论文名.pdf",
+    "format": "pdf",
+    "pages": 12,
+    "sha256": "PDF 的实际 SHA-256",
+    "bytes": 123456,
+    "converter": "实际转换器及版本",
+    "converted_at": 0,
+    "source_sha256": "必须与已核验 Word validation.sha256 相同",
+    "source_bytes": 234567,
+    "word_pages": 12,
+    "source_deleted": false
+  }
+}
+```
+
+`status` 展示 `delivery.path`，`audit` 校验 PDF 哈希、结构和页数，并核对它与原 Word 验证记录的来源绑定；原 output 不要改写成另一种官方格式。先运行 `audit --render` 并实际查看联系表，再删除论文目录中对应的 Word，把 `source_deleted` 改为 `true` 并做最终审计。任何失败都保留该 Word。不要自行扩大删除范围到 Downloads 或整个状态目录。
+
+## 5. 状态、停止和交付
 
 `project.json` 为唯一续跑状态，`status` 派生报表。不要手动修改汇总数字。
 

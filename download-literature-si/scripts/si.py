@@ -131,8 +131,9 @@ def validate(data, paper, job, p):
     # Keep DOI identity away from a long SI reference list; ambiguous files need review.
     dois = {clean_doi(x) for x in DOI.findall(re.sub(r'(?<=\S)\n(?=\S)', '', text[:3000]))}
     doi_match = bool(paper.get('doi')) and clean_doi(paper['doi']) in dois
-    heading = any(x in norm(text) for x in ['supportinginformation', 'supplementaryinformation',
-        'supplementalmaterial', 'supplementarymaterial', 'electronicsupplementary', 'supportingmaterial'])
+    heading = any(x in norm(text) for x in ['supportinginformation', 'supportinformation',
+        'supplementaryinformation', 'supplementalmaterial', 'supplementarymaterial',
+        'electronicsupplementary', 'supportingmaterial'])
     if job['role'] == 'checklist':
         if not manual:
             raise ValueError('Checklist needs source-bound manual review and cannot replace main SI')
@@ -252,7 +253,8 @@ def add_job(a, p):
             job['paper_ids'] = sorted(set(job['paper_ids']) | {x['id'] for x in papers})
             emit({'merged_job': job['id']})
             return
-    job = {'id': f'J{len(p["jobs"])+1:04d}', 'doi': papers[0]['doi'],
+    next_id = max([int(j['id'][1:]) for j in p['jobs'] if re.fullmatch(r'J\d+', j['id'])] + [0]) + 1
+    job = {'id': f'J{next_id:04d}', 'doi': papers[0]['doi'],
         'paper_ids': [x['id'] for x in papers], 'url': a.url, 'filename': a.filename,
         'evidence_url': a.evidence_url, 'role': a.role, 'label': a.label or '',
         'required': not a.optional, 'status': 'planned', 'attempts': [], 'outputs': []}
@@ -272,6 +274,10 @@ def accept(data, source, job, p):
     active_ids = {x['id'] for x in papers}
     artifacts = [x for x in job['outputs'] if x['paper_id'] not in active_ids]
     for paper in papers:
+        existing = next((x for x in job['outputs'] if x['paper_id'] == paper['id'] and (x.get('delivery') or x.get('shared_path'))), None)
+        if existing:
+            artifacts.append(existing)
+            continue
         detail = checks[paper['id']]
         folder = Path(p['root']) / Path(paper['relative_path']).parent
         label = job['label'] or ('Checklist' if job['role'] == 'checklist' else '')
@@ -343,7 +349,12 @@ def ingest(a, p):
         active_ids = {x['id'] for x in select(p['papers'], job['paper_ids']) if x.get('disposition') not in CLOSED}
         if job['status'] == 'verified' and active_ids <= {x['paper_id'] for x in job['outputs']}:
             continue
-        files = find_files(job, a.downloads)
+        files = []
+        if job.get('review_file') and job['id'] in p['reviews']:
+            reviewed = Path(job['review_file'])
+            if reviewed.is_file():
+                files.append(reviewed)
+        files += [f for f in find_files(job, a.downloads) if f not in files]
         if job['status'] == 'verified':
             files += [Path(x['path']) for x in job['outputs'] if Path(x['path']).is_file() and Path(x['path']) not in files]
         if not files:
@@ -376,7 +387,8 @@ def review(a, p):
     inspect_document(data)
     p['reviews'][job['id']] = {'sha256': digest(data), 'url': job['url'],
         'evidence_url': job['evidence_url'], 'note': a.note, 'time': time.time()}
-    emit({'review_recorded': job['id'], 'next': 'Run ingest again; review itself copies no files.'})
+    job['review_file'] = str(Path(a.file).resolve())
+    emit({'review_recorded': job['id'], 'next': 'Run ingest again; the source-bound review file is considered directly.'})
 
 def mark(a, p):
     if not a.jobs and not a.ids:
@@ -407,18 +419,21 @@ def paper_status(paper, p):
         return 'review'
     return 'incomplete'
 
+def output_path(output):
+    return output.get('shared_path') or output.get('delivery', {}).get('path', output['path'])
+
 def status(a, p):
     rows, counts = [], {}
     for paper in p['papers']:
         s = paper_status(paper, p)
         counts[s] = counts.get(s, 0) + 1
-        outputs = [x['path'] for j in p['jobs'] for x in j['outputs'] if x['paper_id'] == paper['id']]
+        outputs = [output_path(x) for j in p['jobs'] for x in j['outputs'] if x['paper_id'] == paper['id']]
         notes = [paper.get('note', '')] + [j.get('note', '') for j in p['jobs'] if paper['id'] in j['paper_ids']]
         rows.append({'id': paper['id'], 'paper': paper['relative_path'], 'doi': paper['doi'],
             'status': s, 'note': '; '.join(x for x in notes if x), 'outputs': outputs})
     summary = {'original_pdfs': len(rows), 'unique_confirmed_dois': len({x['doi'] for x in p['papers'] if x['doi']}),
         'unconfirmed_dois': sum(not x['doi'] for x in p['papers']),
-        'si_artifact_files': len({x['path'] for j in p['jobs'] for x in j['outputs']}),
+        'si_artifact_files': len({output_path(x) for j in p['jobs'] for x in j['outputs']}),
         'paper_status_counts': counts, 'attachment_jobs': len(p['jobs']),
         'verified_jobs': sum(j['status'] == 'verified' for j in p['jobs'])}
     atomic_json(Path(a.state) / 'SI下载记录.json', {'summary': summary, 'papers': rows, 'jobs': p['jobs'], 'reviews': p['reviews']})
@@ -454,12 +469,31 @@ def audit(a, p):
     for job in p['jobs']:
         for output in job['outputs']:
             try:
-                f = Path(output['path'])
+                shared = output.get('shared_path')
+                delivery = output.get('delivery')
+                f = Path(shared or (delivery['path'] if delivery else output['path']))
                 data = f.read_bytes()
-                if digest(data) != output['validation']['sha256']:
+                expected = output['shared_sha256'] if shared else (delivery['sha256'] if delivery else output['validation']['sha256'])
+                if digest(data) != expected:
                     raise ValueError('Output hash changed')
                 paper = select(p['papers'], [output['paper_id']])[0]
-                validate(data, paper, job, p)
+                if shared:
+                    target = next((x for x in job['outputs'] if x['paper_id'] == output.get('shared_from_paper_id')), None)
+                    if not target or target.get('shared_path') or Path(output_path(target)).resolve() != f.resolve():
+                        raise ValueError('Shared output is not bound to a retained output in the same job')
+                    inspect_document(data)
+                    if len(data) != output.get('shared_bytes'):
+                        raise ValueError('Shared output size differs from the deduplication record')
+                elif delivery:
+                    if (delivery.get('source_sha256') != output['validation']['sha256']
+                            or delivery.get('source_bytes') != output['validation']['bytes']):
+                        raise ValueError('Converted PDF is not bound to the verified Word source')
+                    detail, _ = inspect_document(data)
+                    if (detail['format'] != 'pdf' or detail['pages'] != delivery.get('word_pages')
+                            or detail['pages'] != delivery.get('pages') or len(data) != delivery.get('bytes')):
+                        raise ValueError('Converted PDF structure or page count differs from the conversion record')
+                else:
+                    validate(data, paper, job, p)
                 if a.render and f.suffix.lower() == '.pdf':
                     doc = pdfium.PdfDocument(str(f))
                     for n in sorted({0, len(doc) - 1}):
@@ -473,7 +507,7 @@ def audit(a, p):
                     doc.close()
                 verified.add(str(f))
             except Exception as e:
-                failures.append({'job': job['id'], 'output': output['path'], 'error': str(e)})
+                failures.append({'job': job['id'], 'output': str(f), 'error': str(e)})
     sheets = []
     if a.render:
         for start in range(0, len(images), 16):
